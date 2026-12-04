@@ -1,2 +1,5 @@
+[default.extend-words]
+abl = "abl"
+
 [files]
 extend-exclude = ["CHANGELOG.md"]
