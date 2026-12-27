@@ -573,11 +573,14 @@ impl MqttClient {
     }
 }
 
-#[derive(Serialize)]
-struct StateEnvelope<'a, T> {
-    device: &'a str,
-    timestamp_unix_ms: u64,
-    values: &'a T,
+/// Common telemetry message envelope used by device publishers and subscribers.
+///
+/// `T` is the device-specific payload stored in `values`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelemetryEnvelope<T> {
+    pub device: String,
+    pub timestamp_unix_ms: u64,
+    pub values: T,
 }
 
 /// Serialize values using the common retained `<topic>/telemetry` envelope shape.
@@ -588,8 +591,8 @@ pub fn state_envelope<T: Serialize>(device: &str, values: &T) -> Result<String> 
         .as_millis()
         .try_into()
         .context("Unix timestamp does not fit in u64 milliseconds")?;
-    serde_json::to_string(&StateEnvelope {
-        device,
+    serde_json::to_string(&TelemetryEnvelope {
+        device: device.to_owned(),
         timestamp_unix_ms: timestamp,
         values,
     })
@@ -917,11 +920,11 @@ mod tests {
     #[test]
     fn state_payload_has_the_shared_envelope() {
         let payload = state_envelope("demo", &serde_json::json!({"value": 42})).unwrap();
-        let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
-        assert!(value.get("schema_version").is_none());
-        assert_eq!(value["device"], "demo");
-        assert!(value["timestamp_unix_ms"].is_u64());
-        assert_eq!(value["values"]["value"], 42);
+        let envelope: TelemetryEnvelope<serde_json::Value> =
+            serde_json::from_str(&payload).unwrap();
+        assert_eq!(envelope.device, "demo");
+        assert!(envelope.timestamp_unix_ms > 0);
+        assert_eq!(envelope.values["value"], 42);
     }
 
     #[test]

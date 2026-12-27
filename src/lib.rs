@@ -23,6 +23,7 @@ pub use daemon::{
     run, run_with_shutdown, validate_poll_interval, CommandEffect, DaemonConfig, Device,
     ExponentialBackoff, HardwareStatus, Output, MAX_POLL_INTERVAL,
 };
+pub use mqtt::TelemetryEnvelope;
 pub use mqtt::{MqttClient, MqttConfig, MqttControlMessage, MqttOutput};
 pub use output::{ConsoleOutput, EitherOutput, OutputFormat, OutputMode};
 pub use serial::minimum_modbus_rtu_delay;
