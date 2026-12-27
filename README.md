@@ -6,12 +6,11 @@ Reusable async daemon and MQTT infrastructure for the device projects. The crate
   command handling, and bounded exponential reconnect backoff;
 - `ConsoleOutput` and `MqttOutput` with JSON or flattened individual values;
 - common MQTT YAML settings, environment overrides, retained availability,
-  retained state envelopes, and optional retained-command filtering.
+  retained telemetry envelopes, and optional retained-command filtering.
 - an explicit Modbus RTU minimum inter-frame delay calculation.
 
-Device-specific protocol clients, state shapes, command parsing, output defaults,
-and connection recovery decisions remain with each application. No device
-project depends on this crate yet.
+Device-specific protocol clients, payload shapes, command parsing, output
+defaults, and connection recovery decisions remain with each application.
 
 ## Runner contract
 
@@ -58,12 +57,31 @@ human-readable durations; `MQTT_KEEP_ALIVE_SECS` remains supported as a
 seconds-only compatibility override. The YAML key `keep_alive_secs` is also
 accepted as a legacy alias.
 
-The retained state topic is `<topic>/state`, with the device name, Unix
-millisecond timestamp, and device-specific `values`. Availability is published
-on `<topic>/availability` and `<topic>/device/availability`; the broker Last
-Will marks the daemon offline if its connection is lost. MQTT reconnect
-attempts use bounded exponential backoff with equal jitter: the actual delay
-is randomly selected from the upper half of the current 1-to-30-second ceiling.
+In JSON mode, `MqttOutput` publishes a retained `TelemetryEnvelope<T>` at
+`<topic>/telemetry`. The envelope contains the stable device type, a Unix
+millisecond timestamp, and the application-specific payload in `values`.
+Applications and subscribers provide their own `T`:
+
+```rust
+use device_daemon_core::TelemetryEnvelope;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Measurements {
+    power_watts: f64,
+}
+
+let message: TelemetryEnvelope<Measurements> = serde_json::from_slice(&payload)?;
+```
+
+Daemon availability is published as `online` or `offline` at the retained
+`<topic>/daemon_state`; the MQTT Last Will marks the daemon offline if its
+connection is lost. Hardware availability (`unknown`, `online`, or `offline`)
+is published at the retained `<topic>/device_state`. In `individual` mode,
+telemetry is instead published to separate `<topic>/telemetry/<path>` topics.
+MQTT reconnect attempts use bounded exponential backoff with equal jitter: the
+actual delay is randomly selected from the upper half of the current 1-to-30-
+second ceiling.
 
 `minimum_modbus_rtu_delay(baud_rate)` computes the minimum silence between RTU
 frames, including the fixed 1.75 ms minimum above 19,200 baud. It is
