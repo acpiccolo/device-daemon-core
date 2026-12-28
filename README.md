@@ -114,5 +114,5 @@ serial port or implement any device protocol.
 
 ```toml
 [dependencies]
-device-daemon-core = { version = "0.1", features = ["serial-scan"] }
+device-daemon-core = { version = "0.3", features = ["serial-scan"] }
 ```

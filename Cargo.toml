@@ -7,7 +7,14 @@ description = "Reusable async daemon and MQTT infrastructure for device clients"
 
 [features]
 default = []
-serial-scan = ["tokio/io-std", "tokio/io-util"]
+serial-scan = ["tokio/io-std", "tokio/io-util", "dep:tokio-serial"]
+modbus = [
+    "serial-scan",
+    "dep:tokio-modbus",
+    "tokio-modbus/rtu",
+    "tokio-modbus/tcp",
+    "tokio/net",
+]
 service = ["dep:service-manager"]
 cli = ["dep:clap"]
 service-cli = ["service", "cli"]
@@ -25,7 +32,9 @@ rumqttc-v4-next = { version = "0.35", default-features = false, features = ["use
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 service-manager = { version = "0.11", optional = true }
-tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-std", "macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-modbus = { version = "0.17", default-features = false, optional = true }
+tokio-serial = { version = "5", optional = true }
 yaml_serde = "0.10"
 
 [dev-dependencies]

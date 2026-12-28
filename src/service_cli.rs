@@ -64,6 +64,25 @@ impl ServiceScope {
     }
 }
 
+/// Validate configuration when installing, then run the requested service action.
+pub fn handle_service_command<V>(
+    action: &ServiceAction,
+    application: &str,
+    config_path: impl AsRef<Path>,
+    launch_args: &[&str],
+    validate_config: V,
+) -> Result<()>
+where
+    V: FnOnce(&Path) -> Result<()>,
+{
+    let (core_action, options) = action.as_core_parts();
+    let config_path = config_path.as_ref();
+    if matches!(core_action, CoreServiceAction::Install) {
+        validate_config(config_path)?;
+    }
+    manage_configured_service(core_action, application, options, config_path, launch_args)
+}
+
 pub fn manage_configured_service(
     action: CoreServiceAction,
     application: &str,

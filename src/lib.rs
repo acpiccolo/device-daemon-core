@@ -4,12 +4,16 @@
 //! and common state serialization. Device-specific transport, measurements,
 //! and command parsing remain in the application.
 
+pub mod config;
 pub mod daemon;
 pub mod duration;
 #[cfg(feature = "logging")]
 pub mod logging;
+#[cfg(feature = "modbus")]
+pub mod modbus;
 pub mod mqtt;
 pub mod output;
+pub mod prompt;
 #[cfg(feature = "serial-scan")]
 pub mod scan;
 pub mod serial;
@@ -26,4 +30,7 @@ pub use daemon::{
 pub use mqtt::TelemetryEnvelope;
 pub use mqtt::{MqttClient, MqttConfig, MqttControlMessage, MqttOutput};
 pub use output::{ConsoleOutput, EitherOutput, OutputFormat, OutputMode};
-pub use serial::minimum_modbus_rtu_delay;
+pub use serial::{
+    effective_serial_delay, minimum_modbus_ascii_delay, minimum_modbus_rtu_delay, minimum_serial_delay,
+    SerialFraming,
+};

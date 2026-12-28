@@ -6,57 +6,10 @@
 
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
-use std::{collections::HashSet, time::Duration};
-use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt},
-    sync::watch,
-    task::JoinHandle,
-    time,
-};
+use std::{collections::HashSet, fmt::Display, io::Write, time::Duration};
+use tokio::{sync::watch, task::JoinHandle, time};
 
-/// Read a yes/no response using a shared asynchronous console prompt.
-///
-/// If `invalid_response` is supplied, it is printed and the prompt is repeated
-/// when the input is not a recognized yes/no response.
-pub async fn confirm_yes_no(prompt: &str, invalid_response: Option<&str>) -> Result<bool> {
-    let mut stdin = tokio::io::BufReader::new(tokio::io::stdin());
-    let mut stdout = tokio::io::stdout();
-
-    loop {
-        stdout
-            .write_all(prompt.as_bytes())
-            .await
-            .context("Failed to write confirmation prompt")?;
-        stdout
-            .flush()
-            .await
-            .context("Failed to flush confirmation prompt")?;
-
-        let mut response = String::new();
-        if stdin
-            .read_line(&mut response)
-            .await
-            .context("Failed to read user confirmation")?
-            == 0
-        {
-            return Ok(false);
-        }
-
-        match response.trim().to_ascii_lowercase().as_str() {
-            "y" | "yes" => return Ok(true),
-            "" | "n" | "no" => return Ok(false),
-            _ => match invalid_response {
-                Some(message) => {
-                    stdout
-                        .write_all(message.as_bytes())
-                        .await
-                        .context("Failed to write invalid-response message")?;
-                }
-                None => return Ok(false),
-            },
-        }
-    }
-}
+pub use crate::prompt::confirm_yes_no;
 
 /// Create a shutdown receiver that is set when Ctrl-C is received.
 pub fn ctrl_c_shutdown() -> (watch::Receiver<bool>, JoinHandle<()>) {
@@ -86,6 +39,61 @@ pub struct SerialSettings {
     pub flow_control: FlowControl,
 }
 
+impl SerialSettings {
+    pub const fn new(baud_rate: u32, parity: Parity, stop_bits: u8) -> Self {
+        Self {
+            baud_rate,
+            data_bits: 8,
+            parity,
+            stop_bits,
+            flow_control: FlowControl::None,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match (self.parity, self.stop_bits) {
+            (Parity::Even, 1) => "8E1",
+            (Parity::None, 1) => "8N1",
+            (Parity::Odd, 1) => "8O1",
+            (Parity::None, 2) => "8N2",
+            _ => "unsupported serial settings",
+        }
+    }
+
+    pub fn tokio_parity(self) -> tokio_serial::Parity {
+        match self.parity {
+            Parity::None => tokio_serial::Parity::None,
+            Parity::Even => tokio_serial::Parity::Even,
+            Parity::Odd => tokio_serial::Parity::Odd,
+        }
+    }
+
+    pub fn tokio_stop_bits(self) -> tokio_serial::StopBits {
+        if self.stop_bits == 1 {
+            tokio_serial::StopBits::One
+        } else {
+            tokio_serial::StopBits::Two
+        }
+    }
+
+    pub fn tokio_builder(self, device: &str) -> tokio_serial::SerialPortBuilder {
+        let flow_control = match self.flow_control {
+            FlowControl::None => tokio_serial::FlowControl::None,
+            FlowControl::Software => tokio_serial::FlowControl::Software,
+            FlowControl::Hardware => tokio_serial::FlowControl::Hardware,
+        };
+        tokio_serial::new(device, self.baud_rate)
+            .data_bits(if self.data_bits == 7 {
+                tokio_serial::DataBits::Seven
+            } else {
+                tokio_serial::DataBits::Eight
+            })
+            .parity(self.tokio_parity())
+            .stop_bits(self.tokio_stop_bits())
+            .flow_control(flow_control)
+    }
+}
+
 /// Serial parity mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Parity {
@@ -102,6 +110,55 @@ pub enum FlowControl {
     Hardware,
 }
 
+/// Print and flush a scan progress message without a trailing newline.
+pub fn print_probe_progress(message: impl Display) -> Result<()> {
+    print!("{message}");
+    std::io::stdout()
+        .flush()
+        .context("Failed to flush scan progress")
+}
+
+/// Print the standard unsuccessful probe result.
+pub fn print_no_response() {
+    println!("no response.");
+}
+
+/// Open a serial port for a scan configuration.
+///
+/// Returns `Ok(None)` when the adapter rejects the requested baud/framing as
+/// unsupported; other I/O failures are returned as errors.
+pub async fn open_serial_port(
+    device: &str,
+    settings: SerialSettings,
+) -> Result<Option<tokio_serial::SerialStream>> {
+    let builder = settings.tokio_builder(device);
+    let device = device.to_owned();
+    let serial = tokio::task::spawn_blocking(move || tokio_serial::SerialStream::open(&builder))
+        .await
+        .context("Failed while opening serial scan device")?;
+    match serial {
+        Ok(serial) => Ok(Some(serial)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                tokio_serial::ErrorKind::InvalidInput
+                    | tokio_serial::ErrorKind::Io(
+                        std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported
+                    )
+            ) =>
+        {
+            log::debug!(
+                "Serial adapter does not support {} baud settings: {error}",
+                settings.baud_rate
+            );
+            Ok(None)
+        }
+        Err(error) => {
+            Err(error).with_context(|| format!("Cannot open serial scan device {device}"))
+        }
+    }
+}
+
 /// Address candidates, in the order to probe for each serial configuration.
 ///
 /// The broadcast address is optional and is never inferred from the protocol.
@@ -115,6 +172,23 @@ pub struct AddressPlan {
 }
 
 impl AddressPlan {
+    /// Build an address plan from an inclusive range, excluding listed values.
+    pub fn from_range(
+        min: u8,
+        max: u8,
+        default: Option<u8>,
+        broadcast: Option<u8>,
+        exclude: &[u8],
+    ) -> Self {
+        Self {
+            default,
+            broadcast,
+            addresses: (min..=max)
+                .filter(|address| !exclude.contains(address))
+                .collect(),
+        }
+    }
+
     fn ordered_unique(&self) -> Vec<u8> {
         let mut seen = HashSet::new();
         self.default
